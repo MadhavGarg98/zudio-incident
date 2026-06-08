@@ -13,29 +13,39 @@ const getOrderHistory = async (req, res) => {
 
     const orders = ordersResult.rows
 
-    // now we need to get the items for each order
+    if (orders.length === 0) {
+      return res.json({ orders: [] })
+    }
+
+    // BUG FIX #5: N+1 query — was issuing 1 query per order + 1 query per item per order
+    // (e.g. 20 orders × 5 items = 101 queries, causing ~14s response times).
+    // Fix: fetch all order items and their product details in a single JOIN query,
+    // then map them back to orders in JavaScript — 2 total queries regardless of volume.
+    const orderIds = orders.map(o => o.id)
+
+    const itemsResult = await pool.query(
+      `SELECT oi.*, p.name AS p_name, p.price AS p_price, p.image_url AS p_image_url
+       FROM order_items oi
+       LEFT JOIN products p ON oi.product_id = p.id
+       WHERE oi.order_id = ANY($1)`,
+      [orderIds]
+    )
+
+    // group items by order_id
+    const itemsByOrder = {}
+    for (const item of itemsResult.rows) {
+      if (!itemsByOrder[item.order_id]) itemsByOrder[item.order_id] = []
+      itemsByOrder[item.order_id].push({
+        ...item,
+        product: item.p_name
+          ? { id: item.product_id, name: item.p_name, price: item.p_price, image_url: item.p_image_url }
+          : null,
+      })
+    }
+
+    // attach items to each order
     for (const order of orders) {
-      const itemsResult = await pool.query(
-        'SELECT * FROM order_items WHERE order_id = $1',
-        [order.id]
-      )
-
-      const items = []
-
-      // get product details for each item in the order
-      for (const item of itemsResult.rows) {
-        const productResult = await pool.query(
-          'SELECT id, name, price, image_url FROM products WHERE id = $1',
-          [item.product_id]
-        )
-
-        items.push({
-          ...item,
-          product: productResult.rows[0] || null,
-        })
-      }
-
-      order.items = items
+      order.items = itemsByOrder[order.id] || []
     }
 
     res.json({ orders })
