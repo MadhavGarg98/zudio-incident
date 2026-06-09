@@ -1,4 +1,5 @@
 const pool = require('../db')
+const cache = require('../db/redis')
 
 const checkout = async (req, res) => {
   // BUG FIX #3 & #4: Wrap entire checkout in a DB transaction using a dedicated client.
@@ -78,8 +79,8 @@ const checkout = async (req, res) => {
     // insert order items
     for (const item of cartItems) {
       await client.query(
-        'INSERT INTO order_items (order_id, product_id, product_name, product_price, quantity, unit_price) VALUES ($1, $2, $3, $4, $5, $6)',
-        [order.id, item.productId, item.product.name, item.product.price, item.quantity, item.product.price]
+        'INSERT INTO order_items (order_id, product_id, unit_price_at_purchase, quantity) VALUES ($1, $2, $3, $4)',
+        [order.id, item.productId, item.product.price, item.quantity]
       )
     }
 
@@ -93,6 +94,13 @@ const checkout = async (req, res) => {
     }
 
     await client.query('COMMIT')
+
+    // Invalidate product cache since stock changed
+    try {
+      await cache.flushall()
+    } catch (cacheErr) {
+      console.warn('Failed to clear cache on checkout:', cacheErr.message)
+    }
 
     res.status(201).json({
       message: 'Order placed successfully',

@@ -24,7 +24,7 @@ const getOrderHistory = async (req, res) => {
     const orderIds = orders.map(o => o.id)
 
     const itemsResult = await pool.query(
-      `SELECT oi.*, p.name AS p_name, p.price AS p_price, p.image_url AS p_image_url
+      `SELECT oi.*, oi.unit_price_at_purchase AS unit_price, p.name AS p_name, p.price AS p_price, p.image_url AS p_image_url
        FROM order_items oi
        LEFT JOIN products p ON oi.product_id = p.id
        WHERE oi.order_id = ANY($1)`,
